@@ -14,29 +14,62 @@
 | --- | --- |
 | 平台 | HarmonyOS / OpenHarmony, arm64 |
 | Shell | `sh` / POSIX |
-| 依赖 | 已安装 `@deepseek-ai/dsh`、`node`、`npm` |
+| 依赖 | 已安装 `@deepseek-ai/dsh`、`node`、`npm`（在线安装另需 `curl`） |
 | 权限 | 对 npm 全局目录有写权限（不要用 `sudo` 混跑） |
 
 ## 用法
 
 ```sh
-# 先安装 dsh
+# 先装 dsh（已装可跳过）
 npm i -g @deepseek-ai/dsh
-
-# 打补丁（幂等，可重复执行）
-./dsh-ohos-patch.sh
-
-# 只看状态，不改文件
-./dsh-ohos-patch.sh --check
-
-# 只跑验证
-./dsh-ohos-patch.sh --verify
-
-# 按 .orig 备份回滚
-./dsh-ohos-patch.sh --unpatch
 ```
 
-dsh 升级后会覆盖补丁，重跑一次即可。
+下文用 `$URL` 指代脚本地址：
+
+```sh
+URL=https://raw.githubusercontent.com/StormDAmon/dsh-ohos-patch/main/dsh-ohos-patch.sh
+```
+
+### 在线安装（推荐）
+
+不克隆仓库，`curl` 取到脚本直接执行：
+
+```sh
+curl -fsSL $URL | sh
+```
+
+其他模式用 `sh -s --` 把参数传给脚本：
+
+```sh
+curl -fsSL $URL | sh -s -- --check     # 只看状态，不改文件
+curl -fsSL $URL | sh -s -- --verify    # 只跑验证
+curl -fsSL $URL | sh -s -- --unpatch   # 按 .orig 备份回滚
+curl -fsSL $URL | sh -s -- --help      # 帮助
+```
+
+固定到某个 tag 或 commit（脚本行为会变，建议生产环境锁版本）：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/StormDAmon/dsh-ohos-patch/<tag>/dsh-ohos-patch.sh | sh
+```
+
+不放心管道执行时，先落盘审阅再跑：
+
+```sh
+curl -fsSL $URL -o ~/.cache/dsh-ohos-patch.sh
+sh ~/.cache/dsh-ohos-patch.sh --check   # 先看状态
+sh ~/.cache/dsh-ohos-patch.sh           # 再打补丁
+```
+
+### 本地仓库
+
+```sh
+git clone git@github.com:StormDAmon/dsh-ohos-patch.git
+cd dsh-ohos-patch
+./dsh-ohos-patch.sh
+```
+
+dsh 升级后会覆盖补丁，重跑一次即可（同一条 `curl` 命令）。
 
 ## 补丁清单
 
@@ -59,11 +92,18 @@ dsh 升级后会覆盖补丁，重跑一次即可。
 | `PTY_PORT_VERSION` | `1.1.0-beta.4` | `@ohos-ports/node-pty` 版本 |
 | `SHARP_PORT_VERSION` | 自动匹配 | `@ohos-ports/sharp` 版本 |
 
+在线安装时把变量放在 `sh` 前即可：
+
+```sh
+curl -fsSL $URL | DSH_PREFIX="$HOME/.local" sh
+```
+
 ## 说明
 
 - 所有改动前会备份为 `*.orig`，随时可用 `--check` 复核状态。
 - 补丁 5 是锚点式注入，上游若改动实现会提示「锚点未命中」，需人工核对。
 - 补丁 3 的二进制与补丁 6 的 PATH 配置在回滚时保留（无副作用）。
+- 脚本按管道执行做了兼容（子进程不消费 stdin），`curl | sh` 与本地执行行为一致。
 - 仅在本机 OpenHarmony arm64 环境验证，其他平台不要使用。
 
 [English version →](./README.en.md)

@@ -2,20 +2,25 @@
 # dsh HarmonyOS / OpenHarmony 补丁脚本
 #
 # 幂等：重复执行只补缺的部分，已打过的跳过。dsh 升级后重跑一次即可。
+# 支持本地执行与 curl | sh 在线执行两种方式，参数用 -s -- 传递。
 # 用法：
 #   ./dsh-ohos-patch.sh             打补丁（已打的跳过）
 #   ./dsh-ohos-patch.sh --check     只报告状态，不改任何文件
 #   ./dsh-ohos-patch.sh --verify    只跑验证，不写文件
 #   ./dsh-ohos-patch.sh --unpatch   按 .orig 备份回滚
 #
+# 在线：
+#   curl -fsSL https://raw.githubusercontent.com/StormDAmon/dsh-ohos-patch/main/dsh-ohos-patch.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/StormDAmon/dsh-ohos-patch/main/dsh-ohos-patch.sh | sh -s -- --check
+#
 # 环境变量：
 #   DSH_PREFIX   npm 全局前缀，默认 $HOME/.local
 #   DSH_NODE     node 可执行文件，默认自动探测
 #   DSH_PATCH_CACHE  下载缓存目录，默认 $HOME/.cache/dsh-ohos-patch
-#
-# 说明见同目录 dsh-ohos-patches.md
 
 set -e
+
+RAW_URL=https://raw.githubusercontent.com/StormDAmon/dsh-ohos-patch/main/dsh-ohos-patch.sh
 
 HOME_DIR=${HOME:-/storage/Users/currentUser}
 PREFIX=${DSH_PREFIX:-$HOME_DIR/.local}
@@ -25,12 +30,38 @@ CACHE=${DSH_PATCH_CACHE:-$HOME_DIR/.cache/dsh-ohos-patch}
 BIN="$PREFIX/bin/dsh"
 
 MODE=apply
+
+# curl | sh 时脚本没有自身路径，帮助文本不能靠 sed 读文件，内置一份。
+usage() {
+  cat <<'EOF'
+dsh HarmonyOS / OpenHarmony 补丁脚本
+
+用法：
+  sh dsh-ohos-patch.sh             打补丁（已打的跳过）
+  sh dsh-ohos-patch.sh --check     只报告状态，不改任何文件
+  sh dsh-ohos-patch.sh --verify    只跑验证，不写文件
+  sh dsh-ohos-patch.sh --unpatch   按 .orig 备份回滚
+
+在线安装：
+  curl -fsSL https://raw.githubusercontent.com/StormDAmon/dsh-ohos-patch/main/dsh-ohos-patch.sh | sh
+  curl -fsSL https://raw.githubusercontent.com/StormDAmon/dsh-ohos-patch/main/dsh-ohos-patch.sh | sh -s -- --check
+
+环境变量：
+  DSH_PREFIX         npm 全局前缀，默认 $HOME/.local
+  DSH_NODE           node 可执行文件，默认自动探测
+  DSH_PATCH_CACHE    下载缓存目录，默认 $HOME/.cache/dsh-ohos-patch
+  PTY_PORT_VERSION   @ohos-ports/node-pty 版本，默认 1.1.0-beta.4
+  SHARP_PORT_VERSION @ohos-ports/sharp 版本，默认按已装 sharp 自动匹配
+EOF
+  exit 0
+}
+
 for arg in "$@"; do
   case "$arg" in
     --check) MODE=check ;;
     --verify) MODE=verify ;;
     --unpatch) MODE=unpatch ;;
-    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) usage ;;
     *) echo "未知参数: $arg" >&2; exit 2 ;;
   esac
 done
@@ -147,10 +178,10 @@ fetch_pkg() {
   spec=$1; dstdir=$2
   [ -n "$NPM_BIN" ] || die "找不到 npm，无法下载 $spec"
   mkdir -p "$CACHE" "$dstdir"
-  ( cd "$CACHE" && "$NPM_BIN" pack "$spec" --silent >/dev/null 2>&1 ) || die "下载失败: $spec"
+  ( cd "$CACHE" && "$NPM_BIN" pack "$spec" --silent >/dev/null 2>&1 </dev/null ) || die "下载失败: $spec"
   tgz=$(ls -t "$CACHE"/*.tgz 2>/dev/null | head -1)
   [ -n "$tgz" ] || die "下载产物缺失: $spec"
-  tar -xzf "$tgz" -C "$dstdir" || die "解包失败: $spec"
+  tar -xzf "$tgz" -C "$dstdir" </dev/null || die "解包失败: $spec"
 }
 
 # ---------- 补丁 1：require-builtin JS 兼容层 ----------
@@ -299,7 +330,7 @@ patch4() {
   cur=$("$NODE_BIN" -e "process.stdout.write(require('$d/package.json').version)" 2>/dev/null || echo "")
   want=${SHARP_PORT_VERSION:-}
   if [ -z "$want" ]; then
-    want=$("$NPM_BIN" view @ohos-ports/sharp versions --json 2>/dev/null | "$NODE_BIN" -e "
+    want=$("$NPM_BIN" view @ohos-ports/sharp versions --json 2>/dev/null </dev/null | "$NODE_BIN" -e "
       let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{
         let arr=[];try{arr=JSON.parse(s)}catch{}
         if(!Array.isArray(arr))arr=[arr];
@@ -316,7 +347,7 @@ patch4() {
   tmp="$CACHE/sharp-$$"
   /bin/rm -rf "$tmp"
   mkdir -p "$tmp"
-  ( cd "$tmp" && "$NPM_BIN" install --ignore-scripts --no-audit --no-fund "@ohos-ports/sharp@$want" >/dev/null 2>&1 ) \
+  ( cd "$tmp" && "$NPM_BIN" install --ignore-scripts --no-audit --no-fund "@ohos-ports/sharp@$want" >/dev/null 2>&1 </dev/null ) \
     || { warn "安装 @ohos-ports/sharp@$want 失败，跳过"; return; }
 
   [ -d "$tmp/node_modules/@ohos-ports/sharp" ] || { warn "端口包结构异常，跳过"; return; }
@@ -410,13 +441,13 @@ patch6() {
 verify() {
   log ""
   log "验证:"
-  v=$("$BIN" --version 2>&1 | tail -1)
+  v=$("$BIN" --version 2>&1 </dev/null | tail -1)
   case "$v" in
     0.*|[0-9]*) ok "dsh --version = $v" ;;
     *) warn "dsh --version 输出异常: $v" ;;
   esac
 
-  out=$(cd "$HOME_DIR" && timeout 40 "$BIN" --profile web --help 2>&1 | head -5)
+  out=$(cd "$HOME_DIR" && timeout 40 "$BIN" --profile web --help 2>&1 </dev/null | head -5)
   if printf '%s' "$out" | grep -q 'Usage: dsh --profile web'; then
     ok "web profile 可加载"
   else
@@ -431,7 +462,7 @@ verify() {
       try { require(path + '/' + m); console.log('  \u001b[32m✓\u001b[0m ' + m + ' 可加载') }
       catch (e) { console.log('  \u001b[33m!\u001b[0m ' + m + ' 加载失败: ' + String(e.message).split('\n')[0].slice(0,90)) }
     }
-  " 2>/dev/null || true
+  " 2>/dev/null </dev/null || true
 }
 
 # ---------- 主流程 ----------
