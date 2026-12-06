@@ -7,11 +7,12 @@ Makes `@deepseek-ai/dsh` work on HarmonyOS / OpenHarmony (arm64).
 ## Install
 
 ```sh
-npm i -g @deepseek-ai/dsh
 curl -fsSL https://raw.githubusercontent.com/StormDAmon/dsh-ohos-patch/main/dsh-ohos-patch.sh | sh
 ```
 
 ## Flags
+
+Pass flags via `sh -s --`, e.g. `... | sh -s -- --check`.
 
 | Flag | Purpose |
 | --- | --- |
@@ -19,10 +20,6 @@ curl -fsSL https://raw.githubusercontent.com/StormDAmon/dsh-ohos-patch/main/dsh-
 | `--check` | Report status only, no writes |
 | `--verify` | Verification only |
 | `--unpatch` | Roll back from `.orig` backups |
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/StormDAmon/dsh-ohos-patch/main/dsh-ohos-patch.sh | sh -s -- --check
-```
 
 ## Environment variables
 
@@ -36,6 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/StormDAmon/dsh-ohos-patch/main/dsh-
 
 ## Notes
 
+- Requires `@deepseek-ai/dsh` first (`npm i -g @deepseek-ai/dsh`).
 - A dsh upgrade overwrites the patches — re-run the install command.
 - Patched files are backed up as `*.orig`; `--unpatch` restores them.
 - OpenHarmony arm64 only.

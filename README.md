@@ -7,11 +7,12 @@
 ## 安装
 
 ```sh
-npm i -g @deepseek-ai/dsh
 curl -fsSL https://raw.githubusercontent.com/StormDAmon/dsh-ohos-patch/main/dsh-ohos-patch.sh | sh
 ```
 
 ## 参数
+
+参数通过 `sh -s --` 传入，如 `... | sh -s -- --check`。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -19,10 +20,6 @@ curl -fsSL https://raw.githubusercontent.com/StormDAmon/dsh-ohos-patch/main/dsh-
 | `--check` | 只看状态，不改文件 |
 | `--verify` | 只跑验证 |
 | `--unpatch` | 按 `.orig` 备份回滚 |
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/StormDAmon/dsh-ohos-patch/main/dsh-ohos-patch.sh | sh -s -- --check
-```
 
 ## 环境变量
 
@@ -36,6 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/StormDAmon/dsh-ohos-patch/main/dsh-
 
 ## 说明
 
+- 需先安装 `@deepseek-ai/dsh`（`npm i -g @deepseek-ai/dsh`）。
 - dsh 升级后补丁会被覆盖，重跑安装命令即可。
 - 改动前备份 `*.orig`，`--unpatch` 可回滚。
 - 仅适用于 OpenHarmony arm64。
