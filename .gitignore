@@ -1,0 +1,5 @@
+# OS / tooling artifacts
+DS_Store
+.idea/
+*.log
+.workbuddy/
