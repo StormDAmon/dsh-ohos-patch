@@ -4,13 +4,33 @@ Makes `@deepseek-ai/dsh` work on HarmonyOS / OpenHarmony (arm64).
 
 [简体中文](./README.md) · **English**
 
-## Install
+The repo ships two scripts with separate jobs:
+
+| Script | Job |
+| --- | --- |
+| `dsh-ohos-patch.sh` | **Patches** — edits files inside the dsh package (and the `dsh` entry), backed up as `*.orig`, rolled back by `--unpatch`; installs nothing, touches no shell config |
+| `dsh-ohos-start.sh` | **Easy start** — installs pnpm, fixes `PATH`, launches dsh with the right node; edits nothing inside the dsh package |
+
+## Install and start
 
 ```sh
+# 1) install dsh
+npm i -g @deepseek-ai/dsh
+
+# 2) apply patches
 curl -fsSL https://raw.githubusercontent.com/StormDAmon/dsh-ohos-patch/main/dsh-ohos-patch.sh | sh
+
+# 3) prepare the launch environment (pnpm + PATH)
+curl -fsSL https://raw.githubusercontent.com/StormDAmon/dsh-ohos-patch/main/dsh-ohos-start.sh | sh -s -- --setup
+
+# 4) start
+dsh-start              # dsh web by default; usable from any new terminal
+dsh-start --profile tui
 ```
 
-## Flags
+`dsh-start` is the easy-start entry: running `dsh-ohos-start.sh --setup` from a file installs it (a symlink to the script). Piped `curl | sh` has no script path, so it is not installed — download the script and run it directly for the prepare-and-launch path.
+
+## dsh-ohos-patch.sh (patches)
 
 Pass flags via `sh -s --`, e.g. `... | sh -s -- --check`.
 
@@ -21,8 +41,6 @@ Pass flags via `sh -s --`, e.g. `... | sh -s -- --check`.
 | `--verify` | Verification only |
 | `--unpatch` | Roll back from `.orig` backups |
 
-## Environment variables
-
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `DSH_PREFIX` | `~/.local` | npm global prefix |
@@ -31,11 +49,39 @@ Pass flags via `sh -s --`, e.g. `... | sh -s -- --check`.
 | `PTY_PORT_VERSION` | `1.1.0-beta.4` | `@ohos-ports/node-pty` version |
 | `SHARP_PORT_VERSION` | auto-matched | `@ohos-ports/sharp` version |
 
+Eight patches: require-builtin JS fallback, `dsh` entry with `--expose-internals`, node-pty prebuild, sharp port package, credential-mode exemption, pure-JS flock fallback, session-log link publish fallback, resource-protocol key as plain string parsing.
+
+## dsh-ohos-start.sh (easy start)
+
+| Flag | Purpose |
+| --- | --- |
+| (none) | Prepare the environment, then boot `dsh web` |
+| `--setup` | Prepare the environment only (pnpm, PATH, dsh-start entry) |
+| `--check` | Report environment status only, no writes |
+| `--clean` | Undo this script's environment changes (the pnpm package itself is kept) |
+| anything else | Passed through to dsh unchanged; put the profile first, e.g. `web --no-open --port 3098` |
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DSH_PREFIX` | `~/.local` | npm global prefix (pnpm lives here) |
+| `DSH_NODE` | auto-detected | node binary |
+| `PNPM_VERSION` | `10` | pnpm version for plugin management |
+
+What it does:
+
+1. Resolves node (`DSH_NODE` → `PATH` → `~/.harmonybrew/bin` → `/usr/bin` → `/usr/local/bin`).
+2. Installs pnpm into `DSH_PREFIX` and replaces its entry with a self-contained wrapper (no dependency on `PATH` or `#!/usr/bin/env node`).
+3. Appends `$DSH_PREFIX/bin` to `.zshrc` / `.bashrc` / `.profile` and prepends `PATH` inside the `dsh` wrapper, so a dsh launched from a GUI or a minimal `PATH` can still resolve pnpm.
+4. Boots dsh with the pinned node and `--expose-internals`, exporting `DSH_NODE` / `PATH` to the whole process tree.
+
 ## Notes
 
 - Requires `@deepseek-ai/dsh` first (`npm i -g @deepseek-ai/dsh`).
-- A dsh upgrade overwrites the patches — re-run the install command.
+- A dsh upgrade overwrites the patches — re-run the patch step; it also rebuilds `$PREFIX/bin/dsh`, so re-run `dsh-ohos-start.sh --setup` to restore the PATH prepend.
 - Patched files are backed up as `*.orig`; `--unpatch` restores them.
 - OpenHarmony arm64 only.
+- A plugin panel error like “cannot fetch plugin info … `spawn pnpm ENOENT`” means plugin management cannot find pnpm — run `dsh-ohos-start.sh --setup` once.
+- The right sidebar preview showing “The file resource service is unavailable.” happens because ArkWeb parses non-special schemes like `dsh-resource://file/…` as opaque paths, so `new URL().hostname` is empty and the client sees no provider for the `file` protocol. Patch 8 reads the protocol key from the address text instead; refresh the page after applying it.
+- Earlier versions configured shell PATH and installed pnpm from the patch script; that now lives in `dsh-ohos-start.sh` so the patch script only patches.
 
 [中文版 →](./README.md)

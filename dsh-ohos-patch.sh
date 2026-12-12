@@ -1,6 +1,10 @@
 #!/bin/sh
 # dsh HarmonyOS / OpenHarmony 补丁脚本
 #
+# 只做补丁：只改 dsh 包内文件（以及 dsh 入口，--expose-internals 是补丁 1 的前置条件），
+# 改动都有 *.orig / *.bin-link 备份，可用 --unpatch 回滚。
+# 不装 pnpm、不改 shell 配置、不碰启动环境 —— 那些属于 dsh-ohos-start.sh（约启动）。
+#
 # 幂等：重复执行只补缺的部分，已打过的跳过。dsh 升级后重跑一次即可。
 # 支持本地执行与 curl | sh 在线执行两种方式，参数用 -s -- 传递。
 # 用法：
@@ -45,6 +49,8 @@ dsh HarmonyOS / OpenHarmony 补丁脚本
 在线安装：
   curl -fsSL https://raw.githubusercontent.com/StormDAmon/dsh-ohos-patch/main/dsh-ohos-patch.sh | sh
   curl -fsSL https://raw.githubusercontent.com/StormDAmon/dsh-ohos-patch/main/dsh-ohos-patch.sh | sh -s -- --check
+
+环境准备与启动（pnpm、PATH、拉起 dsh）见同仓库的 dsh-ohos-start.sh。
 
 环境变量：
   DSH_PREFIX         npm 全局前缀，默认 $HOME/.local
@@ -142,8 +148,8 @@ p7_done() {
 }
 
 p8_done() {
-  grep -q '.local/bin' "$HOME_DIR/.zshrc" 2>/dev/null &&
-  grep -q '.local/bin' "$HOME_DIR/.bashrc" 2>/dev/null
+  f="$NM/@deepseek-ai/dsh-client-resources/lib/client.js"
+  [ -f "$f" ] && grep -q '__dshOhosProtocolKey' "$f" 2>/dev/null
 }
 
 status_line() {
@@ -159,7 +165,7 @@ if [ "$MODE" = check ]; then
   log "  5 凭据文件权限豁免            $(status_line p5_done)"
   log "  6 flock 纯 JS 兜底            $(status_line p6_done)"
   log "  7 会话日志 link 发布兜底      $(status_line p7_done)"
-  log "  8 shell PATH 配置             $(status_line p8_done)"
+  log "  8 资源协议键字符串解析        $(status_line p8_done)"
   exit 0
 fi
 
@@ -175,6 +181,8 @@ if [ "$MODE" = unpatch ]; then
   [ -f "$f.orig" ] && { cp "$f.orig" "$f"; ok "flock 还原"; } || skip "flock 无备份"
   f="$NM/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js"
   [ -f "$f.orig" ] && { cp "$f.orig" "$f"; ok "session-persistence 还原"; } || skip "session-persistence 无备份"
+  f="$NM/@deepseek-ai/dsh-client-resources/lib/client.js"
+  [ -f "$f.orig" ] && { cp "$f.orig" "$f"; ok "client-resources 还原"; } || skip "client-resources 无备份"
   if [ -d "$NM/.sharp-orig" ]; then
     /bin/rm -rf "$NM/sharp"; mv "$NM/.sharp-orig" "$NM/sharp"; ok "sharp 还原"
   else
@@ -185,7 +193,7 @@ if [ "$MODE" = unpatch ]; then
   else
     skip "dsh 入口无备份"
   fi
-  log "回滚完成。node-pty 二进制与 PATH 配置保留（无副作用）。"
+  log "回滚完成。node-pty 二进制保留（无副作用）。"
   exit 0
 fi
 
@@ -303,8 +311,14 @@ patch2() {
 set -e
 BIN_DIR=$(cd "$(dirname "$0")" && pwd)
 DSH_JS="$BIN_DIR/../lib/node_modules/@deepseek-ai/dsh/lib/bin.js"
+HOME_DIR=${HOME:-$BIN_DIR/../..}
 NODE_BIN="${DSH_NODE:-$(command -v node || true)}"
-[ -n "$NODE_BIN" ] || NODE_BIN=/storage/Users/currentUser/.harmonybrew/bin/node
+if [ -z "$NODE_BIN" ]; then
+  for c in "$HOME_DIR/.harmonybrew/bin/node" /usr/bin/node /usr/local/bin/node; do
+    if [ -x "$c" ]; then NODE_BIN=$c; break; fi
+  done
+fi
+[ -n "$NODE_BIN" ] || { echo "dsh: 找不到 node（可用 DSH_NODE 指定）" >&2; exit 127; }
 exec "$NODE_BIN" --expose-internals "$DSH_JS" "$@"
 SHEOF
   chmod 750 "$BIN"
@@ -717,27 +731,74 @@ JSEOF
   fi
 }
 
-# ---------- 补丁 8：shell PATH ----------
+# ---------- 补丁 8：资源协议键改纯字符串解析 ----------
+#
+# 症状：右侧 Sidebar 打开任何文件，预览一律显示「文件资源服务不可用」。
+#
+# 根因：client-resources 用 `new URL(address).hostname` 当资源协议键。
+# ArkWeb（HarmonyOS 的 WebView）按规范把**非特殊 scheme** 解析成 opaque path：
+# `new URL('dsh-resource://file/…')` 的 protocol 是 `dsh-resource:`，但 hostname /
+# host 都是空串（authority 留在 pathname 里）。于是每个 file 地址都被登记成
+# "没有协议的地址"（protocol 键为 undefined）：
+#   - 记录创建时 providerOf(undefined) === undefined → 状态直接是 none；
+#   - register() 按协议 attach 既有记录，'file' 这个键下永远没人认领。
+# 而 file 资源提供者（dsh-api-workspace-files）其实已注册、Host 侧
+# workspaceFiles/stat 也正常；预览器按设计在"协议没有提供者"时不发任何读取请求，
+# 只显示那一行。桌面浏览器同一份代码正常，因为它的 URL 解析器给出 hostname='file'。
+#
+# 修法：协议键不再走 URL 解析器，直接读地址文本（大小写不敏感前缀 + 去端口）。
 
 patch8() {
-  log "[8/8] shell PATH → 确保 $PREFIX/bin 可见"
-  if [ "$PREFIX" != "$HOME_DIR/.local" ]; then
-    skip "自定义前缀（$PREFIX），不改 shell 配置"
-    return
-  fi
-  if p8_done; then skip "已配置"; return; fi
+  log "[8/8] client-resources → 资源协议键改纯字符串解析"
+  f="$NM/@deepseek-ai/dsh-client-resources/lib/client.js"
+  if [ ! -f "$f" ]; then warn "client-resources 不存在，跳过"; return; fi
+  if p8_done; then skip "已是字符串解析"; return; fi
   if [ "$MODE" = verify ]; then warn "未应用"; return; fi
 
-  line="[ -d \"\$HOME/.local/bin\" ] && export PATH=\"\$HOME/.local/bin:\$PATH\""
-  for rc in "$HOME_DIR/.zshrc" "$HOME_DIR/.bashrc" "$HOME_DIR/.profile"; do
-    [ -f "$rc" ] || : > "$rc"
-    if grep -q '.local/bin' "$rc" 2>/dev/null; then
-      skip "$(basename "$rc") 已有"
-    else
-      printf '\n# 用户级 npm 全局包（dsh 等）\n%s\n' "$line" >> "$rc"
-      ok "$(basename "$rc") 已追加"
-    fi
-  done
+  [ -f "$f.orig" ] || cp "$f" "$f.orig"
+
+  if "$NODE_BIN" - "$f" <<'JSEOF'
+const fs = require('fs')
+const p = process.argv[2]
+let s = fs.readFileSync(p, 'utf8')
+if (s.includes('__dshOhosProtocolKey')) process.exit(0)
+
+/* 原实现是紧挨着的 function protocolOf(...){...}，后面紧跟 function idle(...) */
+const start = s.indexOf('function protocolOf(address){')
+const end = start < 0 ? -1 : s.indexOf('function idle(status){', start)
+if (start < 0 || end < 0) {
+  console.error('ANCHOR_MISS')
+  process.exit(3)
+}
+
+const replacement = [
+  '/* [ohos protocol] 资源协议键改为纯字符串解析（原实现见 client.js.orig）。',
+  '   ArkWeb 把非特殊 scheme 当 opaque path：new URL(`dsh-resource://file/x`).hostname',
+  '   是空串，协议键读成 undefined，已注册的 file 提供者对持有者不可达，',
+  '   右侧预览因此一律显示「文件资源服务不可用」。*/',
+  'const __dshOhosProtocolKey = 1;',
+  'const OHOS_RESOURCE_PREFIX = `dsh-resource://`;',
+  'function protocolOf(address){',
+  '\tif (typeof address !== `string`) return void 0;',
+  '\tif (address.slice(0, OHOS_RESOURCE_PREFIX.length).toLowerCase() !== OHOS_RESOURCE_PREFIX) return void 0;',
+  '\tconst rest = address.slice(OHOS_RESOURCE_PREFIX.length);',
+  '\tconst cut = rest.search(/[/?#]/);',
+  '\tconst authority = cut === -1 ? rest : rest.slice(0, cut);',
+  '\tconst host = authority.slice(authority.lastIndexOf(`@`) + 1).split(`:`)[0].toLowerCase();',
+  '\treturn host === `` ? void 0 : host;',
+  '}',
+  '/* [/ohos protocol] */',
+  '',
+].join('\n')
+
+s = s.slice(0, start) + replacement + s.slice(end)
+fs.writeFileSync(p, s)
+JSEOF
+  then
+    ok "已改为纯字符串解析（备份 client.js.orig；刷新页面生效）"
+  else
+    warn "锚点未命中（上游可能改了实现），需人工核对 $f"
+  fi
 }
 
 # ---------- 验证 ----------
@@ -767,6 +828,185 @@ verify() {
       catch (e) { console.log('  \u001b[33m!\u001b[0m ' + m + ' 加载失败: ' + String(e.message).split('\n')[0].slice(0,90)) }
     }
   " 2>/dev/null </dev/null || true
+
+  proto=$(P8_FILE="$NM/@deepseek-ai/dsh-client-resources/lib/client.js" "$NODE_BIN" - <<'JSEOF' 2>/dev/null
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const file = process.env.P8_FILE || '';
+if (file === '' || !fs.existsSync(file)) {
+  console.log('NO_FILE');
+  process.exit(0);
+}
+const patchedSource = fs.readFileSync(file, 'utf8');
+if (patchedSource.indexOf('/* [ohos protocol]') < 0) {
+  console.log('NOT_PATCHED');
+  process.exit(0);
+}
+
+/* 复刻 ArkWeb：非特殊 scheme 解析成 opaque path，hostname / host 均为空串。 */
+class ArkWebURL {
+  constructor(value) {
+    const real = new URL(value);
+    const opaque = real.protocol === 'dsh-resource:';
+    this.protocol = real.protocol;
+    this.pathname = opaque ? String(value).slice('dsh-resource:'.length) : real.pathname;
+    this.search = real.search;
+    this.hostname = opaque ? '' : real.hostname;
+    this.host = opaque ? '' : real.host;
+  }
+}
+
+const context = (extra) => {
+  const sandbox = Object.assign({
+    URL: ArkWebURL,
+    console,
+    AbortController,
+    AbortSignal,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    Promise,
+    Symbol,
+    Map,
+    Set,
+    JSON,
+    Object,
+    Array,
+    Error,
+    String,
+    Number,
+    Reflect,
+    RegExp,
+  }, extra);
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  return sandbox;
+};
+
+/* 1) 协议键本身：地址文本 → 协议键。 */
+function protocolKey(sourceText) {
+  const from = sourceText.indexOf('/* [ohos protocol]');
+  const to = sourceText.indexOf('/* [/ohos protocol] */');
+  if (from < 0 || to < 0) throw new Error('patched protocolOf not found');
+  const sandbox = context({ probe: null });
+  vm.runInContext(sourceText.slice(from, to) + '\nprobe = protocolOf;', sandbox);
+  return sandbox.probe;
+}
+
+const cases = [
+  ['dsh-resource://file/session/session-1/a/b.md', 'file'],
+  ['dsh-resource://FILE/x', 'file'],
+  ['dsh-resource://file:8443/x', 'file'],
+  ['dsh-resource://file?x=1', 'file'],
+  ['dsh-resource://file', 'file'],
+  ['dsh-resource:///x', undefined],
+  ['dsh-resource://', undefined],
+  ['https://example.com/x', undefined],
+  ['dsh-resource:file/x', undefined],
+  ['', undefined],
+];
+
+const keyOf = protocolKey(patchedSource);
+const failures = [];
+for (const [input, want] of cases) {
+  const got = keyOf(input);
+  if (got !== want) failures.push(JSON.stringify(input) + ' -> ' + String(got));
+}
+
+/* 2) 真实注册表：加载整份 client-resources，注册一个 file 提供者，
+      问它 dsh-resource://file/… 这条记录的状态。修复后应为 loading → live；
+      修复前（ArkWeb 语义下）恒为 none —— 也就是「文件资源服务不可用」。 */
+const storeFor = (initial) => {
+  let value = initial;
+  const listeners = new Set();
+  return {
+    getSnapshot: () => value,
+    set: (next) => { value = next; for (const listener of [...listeners]) listener(); },
+    subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+  };
+};
+
+async function registryStatus(sourceText) {
+  let factory;
+  const sandbox = context({
+    window: {
+      __ModuleLoader__: {
+        load(registration) { factory = registration.factory; },
+      },
+    },
+  });
+  vm.runInContext(sourceText, sandbox);
+  if (factory === undefined) throw new Error('bundle did not register a factory');
+
+  const mod = factory((specifier) => {
+    if (specifier === '@deepseek-ai/dsh-client-store') {
+      return { createSnapshotStore: storeFor, defineStore() { throw new Error('defineStore unused'); } };
+    }
+    throw new Error('unexpected require: ' + specifier);
+  });
+
+  let resources;
+  let hooks;
+  mod.apply({
+    effect(callback) {
+      const dispose = callback();
+      return () => { if (typeof dispose === 'function') dispose(); };
+    },
+    reflect: { provide(_key, value) { resources = value; return () => {}; } },
+    slots: { provideRoot(root) { hooks = root.keyedHooks; } },
+  });
+  if (resources === undefined || hooks === undefined) throw new Error('apply did not publish resources');
+
+  resources.register({
+    protocol: 'file',
+    async *open() {
+      yield { ok: true, value: { absolutePath: '/tmp/x', version: '1' } };
+    },
+  });
+
+  const source = hooks.resource('dsh-resource://file/session/session-1/README.md');
+  const release = source.subscribe(() => {});
+  const first = source.getSnapshot().status;
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const settled = source.getSnapshot().status;
+  release();
+  return first + '->' + settled;
+}
+
+(async () => {
+  let patched;
+  let original = 'n/a';
+  try {
+    patched = await registryStatus(patchedSource);
+  } catch (error) {
+    console.log('BAD registry: ' + String(error && error.message ? error.message : error));
+    return;
+  }
+  if (fs.existsSync(file + '.orig')) {
+    try {
+      original = await registryStatus(fs.readFileSync(file + '.orig', 'utf8'));
+    } catch (error) {
+      original = 'error';
+    }
+  }
+  if (failures.length > 0) {
+    console.log('BAD: ' + failures.join('; ') + ' registry=' + patched + ' orig=' + original);
+    return;
+  }
+  console.log('OK cases=' + String(cases.length) + ' registry=' + patched + ' orig=' + original);
+})();
+JSEOF
+)
+  case "$proto" in
+    "OK cases=10 registry=loading->live orig=none->none")
+      ok "资源协议键 + 注册表自检通过（ArkWeb 空 hostname 下 file 提供者可命中；旧实现为 none）" ;;
+    OK*cases=*) ok "资源协议键自检通过（${proto}）" ;;
+    NO_FILE) skip "client-resources 未安装，跳过" ;;
+    NOT_PATCHED) warn "资源协议键补丁未应用" ;;
+    *) warn "资源协议键/注册表自检异常: ${proto:-无输出}" ;;
+  esac
 
   fl=$(FLOCK_NM="$NM" "$NODE_BIN" - <<'JSEOF' 2>/dev/null
 const fs = require('node:fs');
