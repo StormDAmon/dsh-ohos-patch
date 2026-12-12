@@ -54,7 +54,7 @@ dsh-start --profile tui
 | `DSH_JANITOR_AGE_HOURS` | `24` | janitor 的 mtime 阈值（小时） |
 | `DSH_JANITOR_ROOTS` | `$HOME:/tmp` | janitor 扫描的根目录（冒号分隔） |
 
-补丁共 9 项：require-builtin JS 兼容层、dsh 入口 `--expose-internals`、node-pty 预编译、sharp 端口包、凭据权限豁免、flock 纯 JS 兜底、会话日志 link 发布兜底、资源协议键纯字符串解析、spill 信任判定归一化适配。
+补丁共 10 项：require-builtin JS 兼容层、dsh 入口 `--expose-internals`、node-pty 预编译、sharp 端口包、凭据权限豁免、flock 纯 JS 兜底、会话日志 link 发布兜底、资源协议键纯字符串解析、spill 信任判定归一化适配、终端进程检查（前台进程组 / 标准输入等待）。
 
 另有两件与「临时目录」相关的事，和补丁 9 是配套的：
 
@@ -94,6 +94,7 @@ dsh-start --profile tui
 - 插件面板报「无法获取插件信息 … `spawn pnpm ENOENT`」表示插件管理找不到 pnpm，跑一次 `dsh-ohos-start.sh --setup` 即可。
 - 右侧 Sidebar 预览文件时显示「文件资源服务不可用」：ArkWeb 把 `dsh-resource://file/…` 这类非特殊 scheme 解析成 opaque path，`new URL().hostname` 是空串，客户端于是认为「没有 file 协议的提供者」。补丁 8 把协议键改成纯字符串解析，打完刷新页面即可。
 - 家目录堆 `dsh-spill-*` / `dsh-workspace-changes-*` / `dsh-subprocess-*`：本机文件系统把新建目录归一化成 `2771`（`chmod 700` 无效）、`uid` 与 `process.geteuid()` 也不等，`/tmp` 又没有 sticky 位，于是 spill 的 sweep 把每个历史 root 都判成 unsafe 跳过（日志里一堆 `spill-local: skipped unsafe root …`），而另外两类目录根本没有 sweep。补丁 9 用一次性能力探测顶替写死的 `uid`/权限位比较，TMPDIR 兜底把新目录挪出家目录，历史残留用 `--janitor` 收。安全边界仍保留：人人可写且非 sticky 的祖先目录照样拒绝。
+- 打开 Web 终端就报 `subprocess-local: terminal inspection is unsupported on platform openharmony`：上游 `createProcessInspector()` 只认 linux / darwin / win32，而且它依赖的三样内核设施在本机都不成立 —— `/proc/<pid>/stat` 的 `tty_nr`/`tpgid` 恒为 0（拿不到前台进程组，Ctrl-C 与 `inspectForeground` 失效）、`/proc/<pid>/task/<tid>/syscall` 与 `/proc/<pid>/mem` 不可读（`isStdinWaiting` 恒 false，前端等不到「该敲字了」）、大量 `/proc/<pid>/stat` 对本用户进程也 EACCES（`snapshot().complete` 恒 false）。补丁 10 仍复用 `LinuxProcessInspector`，但用本机真正拿得到的证据重建这三件事：前台进程组由 shell 的等待点（等作业时 `do_rt_sigsuspend`，回提示符时 `schedule`）＋会话内最新进程组推断，标准输入等待改用 `/proc/<pid>/wchan`（`schedule` = 阻塞在终端 `read(0)`，`sleep` 是 `SLEEP`）并叠加「同组 + stdin 同终端设备」两道约束，完整性只把「本该属于我、却读不到」算漏读。后台作业不会被误判为前台，`sleep`/忙循环也不会被误判为等输入。
 - 历史版本里补丁脚本曾顺带配置 shell PATH、安装 pnpm；现已拆到 `dsh-ohos-start.sh`，补丁脚本只打补丁。
 
 [English version →](./README.en.md)

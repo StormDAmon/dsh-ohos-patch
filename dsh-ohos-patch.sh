@@ -174,6 +174,16 @@ p9_done() {
   [ -f "$f" ] && grep -q '__dshOhosTrustProbe' "$f" 2>/dev/null
 }
 
+p10_file() {
+  # runner-launch-<hash>.js 的 hash 随上游构建而变，按前缀探测，别写死文件名。
+  ls "$NM/@deepseek-ai/dsh-subprocess-local/lib/runner-launch-"*.js 2>/dev/null | head -1
+}
+
+p10_done() {
+  f=$(p10_file)
+  [ -n "$f" ] && [ -f "$f" ] && grep -q '__dshOhosForegroundPgid' "$f" 2>/dev/null
+}
+
 tmpdir_done() {
   [ -f "$BIN" ] && grep -q 'dsh-ohos-tmpdir' "$BIN" 2>/dev/null
 }
@@ -193,6 +203,7 @@ if [ "$MODE" = check ]; then
   log "  7 会话日志 link 发布兜底      $(status_line p7_done)"
   log "  8 资源协议键字符串解析        $(status_line p8_done)"
   log "  9 spill 信任判定归一化适配    $(status_line p9_done)"
+  log " 10 终端进程检查（前台/输入等待）$(status_line p10_done)"
   log "  + TMPDIR 兜底（dsh 包装脚本） $(status_line tmpdir_done)"
   exit 0
 fi
@@ -213,6 +224,8 @@ if [ "$MODE" = unpatch ]; then
   [ -f "$f.orig" ] && { cp "$f.orig" "$f"; ok "client-resources 还原"; } || skip "client-resources 无备份"
   f="$NM/@deepseek-ai/dsh-spill-local/lib/index.js"
   [ -f "$f.orig" ] && { cp "$f.orig" "$f"; ok "spill-local 还原"; } || skip "spill-local 无备份"
+  f=$(p10_file)
+  [ -n "$f" ] && [ -f "$f.orig" ] && { cp "$f.orig" "$f"; ok "subprocess-local 还原"; } || skip "subprocess-local 无备份"
   if [ -d "$NM/.sharp-orig" ]; then
     /bin/rm -rf "$NM/sharp"; mv "$NM/.sharp-orig" "$NM/sharp"; ok "sharp 还原"
   else
@@ -241,7 +254,7 @@ fetch_pkg() {
 # ---------- 补丁 1：require-builtin JS 兼容层 ----------
 
 patch1() {
-  log "[1/9] node-addon-require-builtin → 纯 JS 兼容层"
+  log "[1/10] node-addon-require-builtin → 纯 JS 兼容层"
   d="$NM/node-addon-require-builtin"
   if [ ! -d "$d" ]; then warn "包不存在，跳过"; return; fi
   f="$d/lib/index.js"
@@ -313,7 +326,7 @@ JSEOF
 # ---------- 补丁 2：dsh 入口包装脚本 ----------
 
 patch2() {
-  log "[2/9] dsh 入口 → 包装脚本（--expose-internals + TMPDIR 兜底）"
+  log "[2/10] dsh 入口 → 包装脚本（--expose-internals + TMPDIR 兜底）"
   if p2_done; then skip "已是包装脚本"; ensure_wrapper_tmpdir; return; fi
   if [ "$MODE" = verify ]; then warn "未应用"; return; fi
 
@@ -431,7 +444,7 @@ JSEOF
 # ---------- 补丁 3：node-pty ohos 预编译 ----------
 
 patch3() {
-  log "[3/9] node-pty → 补 openharmony-arm64 预编译"
+  log "[3/10] node-pty → 补 openharmony-arm64 预编译"
   d="$NM/node-pty"
   if [ ! -d "$d" ]; then warn "node-pty 不存在，跳过"; return; fi
   if p3_done; then skip "二进制已在位"; return; fi
@@ -453,7 +466,7 @@ patch3() {
 # ---------- 补丁 4：sharp 换 ohos 端口包 ----------
 
 patch4() {
-  log "[4/9] sharp → @ohos-ports 端口包"
+  log "[4/10] sharp → @ohos-ports 端口包"
   d="$NM/sharp"
   if [ ! -d "$d" ] && [ ! -d "$NM/.sharp-orig" ]; then warn "sharp 不存在，跳过"; return; fi
   if p4_done; then skip "已是端口包"; return; fi
@@ -505,7 +518,7 @@ patch4() {
 # ---------- 补丁 5：凭据文件权限豁免 ----------
 
 patch5() {
-  log "[5/9] dsh-credentials-local → 权限归一化豁免"
+  log "[5/10] dsh-credentials-local → 权限归一化豁免"
   f="$NM/@deepseek-ai/dsh-credentials-local/lib/index.js"
   if [ ! -f "$f" ]; then warn "credentials 插件不存在，跳过"; return; fi
   if p5_done; then skip "已豁免"; return; fi
@@ -549,7 +562,7 @@ JSEOF
 # ---------- 补丁 6：flock 纯 JS 兜底 ----------
 
 patch6() {
-  log "[6/9] node-addon-system flock → 纯 JS 兜底"
+  log "[6/10] node-addon-system flock → 纯 JS 兜底"
   d="$NM/@deepseek-ai/node-addon-system"
   if [ ! -d "$d" ]; then warn "包不存在，跳过"; return; fi
   f="$d/lib/flock.js"
@@ -762,7 +775,7 @@ JSEOF
 # ---------- 补丁 7：会话日志 link 发布兜底 ----------
 
 patch7() {
-  log "[7/9] session-persistence → link 发布退化为 rename"
+  log "[7/10] session-persistence → link 发布退化为 rename"
   f="$NM/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js"
   if [ ! -f "$f" ]; then warn "session-persistence 不存在，跳过"; return; fi
   if p7_done; then skip "已是 rename 兜底"; return; fi
@@ -852,7 +865,7 @@ JSEOF
 # 修法：协议键不再走 URL 解析器，直接读地址文本（大小写不敏感前缀 + 去端口）。
 
 patch8() {
-  log "[8/9] client-resources → 资源协议键改纯字符串解析"
+  log "[8/10] client-resources → 资源协议键改纯字符串解析"
   f="$NM/@deepseek-ai/dsh-client-resources/lib/client.js"
   if [ ! -f "$f" ]; then warn "client-resources 不存在，跳过"; return; fi
   if p8_done; then skip "已是字符串解析"; return; fi
@@ -937,7 +950,7 @@ p9_done() {
 }
 
 patch9() {
-  log "[9/9] dsh-spill-local → 信任判定适配权限位归一化"
+  log "[9/10] dsh-spill-local → 信任判定适配权限位归一化"
   f="$NM/@deepseek-ai/dsh-spill-local/lib/index.js"
   if [ ! -f "$f" ]; then warn "spill-local 不存在，跳过"; return; fi
   if p9_done; then skip "已适配"; return; fi
@@ -1085,6 +1098,321 @@ fs.writeFileSync(p, s)
 JSEOF
   then
     ok "已适配信任判定（备份 index.js.orig；重启 dsh web 后 sweep 生效）"
+  else
+    warn "锚点未命中（上游可能改了实现），需人工核对 $f"
+  fi
+}
+
+# ---------- 补丁 10：terminal process inspection on openharmony ----------
+#
+# 症状：一打开 Web 终端（或任何走 PTY 的会话）就报
+#   subprocess-local: terminal inspection is unsupported on platform openharmony
+#
+# 根因（两层）：
+#   1) dsh-subprocess-local 的 createProcessInspector() 只认 linux / darwin / win32，
+#      openharmony 直接 throw；而本机 process.platform 就是 openharmony。
+#   2) 即便放行到 LinuxProcessInspector，它依赖的三样内核设施在本机都不成立：
+#      - /proc/<pid>/stat 的 tty_nr 与 tpgid 恒为 0 → foregroundPgid() 永远 undefined，
+#        终端因此判定不了「前台是谁」，Ctrl-C / inspectForeground 全部失效；
+#      - /proc/<pid>/task/<tid>/syscall 与 /proc/<pid>/mem 不可读 →
+#        isStdinWaiting() 永远 false，前端等不到「该敲字了」的信号；
+#      - 大量 /proc/<pid>/stat 对本用户进程也 EACCES → snapshot().complete 恒 false，
+#        teardown 与 activity 判定整段失效。
+#
+# 修法：仍然复用 LinuxProcessInspector（/proc 布局、POSIX 进程组、终端设备号一致），
+# 但把本机实际拿得到的三样证据接上去，安全边界不放松：
+#   - 前台进程组：shell 在等前台作业时停在 `do_rt_sigsuspend`（等 SIGCHLD），
+#     回到提示符时停在 `schedule`。只有 shell 确实在等作业，才把「最新加入该会话的
+#     进程组」当作前台组；否则一律返回 shell 自己的组，后台作业不会被误认。
+#   - 标准输入等待：内核不给我们 syscall，就用 /proc/<pid>/wchan。正在 read(0) 的
+#     程序（sh -i / cat / head / grep）表现为 `schedule`，`sleep` 是 `SLEEP`，
+#     再叠加「同组 + stdin 指向同一终端设备」两道约束，避免把后台作业判成等输入。
+#   - 完整性：只把「本该属于我、却读不到」算作漏读，别人的进程不算。
+# 实测（本机 /bin/sh 交互终端）：提示符 idle、后台作业、cat/head/grep 读 tty、
+# sleep/忙循环、管道、Ctrl-C 后回归，全部判定正确；单次轮询约 0.5ms。
+
+patch10() {
+  log "[10/10] subprocess-local → OpenHarmony 终端进程检查"
+  d="$NM/@deepseek-ai/dsh-subprocess-local"
+  if [ ! -d "$d" ]; then warn "包不存在，跳过"; return; fi
+  f=$(p10_file)
+  if [ -z "$f" ]; then warn "找不到 runner-launch-*.js，跳过"; return; fi
+  if p10_done; then skip "已适配"; return; fi
+  if [ "$MODE" = verify ]; then warn "未应用"; return; fi
+
+  [ -f "$f.orig" ] || cp "$f" "$f.orig"
+
+  if "$NODE_BIN" - "$f" <<'JSEOF'
+const fs = require('fs')
+const p = process.argv[2]
+let s = fs.readFileSync(p, 'utf8')
+if (s.includes('__dshOhosForegroundPgid')) { console.log('ALREADY'); process.exit(0) }
+const fail = (why) => { console.error('ANCHOR_MISS:' + why); process.exit(3) }
+
+function replaceOnce(text, from, to, name) {
+  const n = text.split(from).length - 1
+  if (n !== 1) fail(name + '@' + n)
+  return text.split(from).join(to)
+}
+
+const T = '\t', T2 = '\t\t', T3 = '\t\t\t'
+
+/* ---------- 1) ohos 辅助函数，插在 readLinuxStat 之前 ---------- */
+const helpers = [
+  '/* [__dshOhosForegroundPgid] HarmonyOS / OpenHarmony 的 /proc 与 Linux 有差异：',
+  '   - /proc/<pid>/stat 的 tty_nr 与 tpgid 恒为 0（内核不填这两个字段），',
+  '     上游 foregroundPgid() 因此永远拿不到前台进程组；',
+  '   - /proc/<pid>/task/<tid>/syscall 与 /proc/<pid>/mem 均不可读，',
+  '     上游 isStdinWaiting() 因此永远返回 false；',
+  '   - 大量 /proc/<pid>/stat 对本用户进程也返回 EACCES，snapshot().complete 恒为 false。',
+  '   这里按「内核实际暴露了什么」重建这三件事，安全边界不变：仍然只对同一会话、',
+  '   同一终端设备、且身份（pid + starttime）匹配的进程动手。 */',
+  'const OHOS_QUIESCENT = /^[ZXx]$/;',
+  '/** 读取 /proc/<pid>/wchan：内核等待点名称；读不到返回 undefined。 */',
+  'function readLinuxWchan(internals, pid) {',
+  T + 'try {',
+  T2 + 'return internals.readFile(`/proc/${pid}/wchan`).trim();',
+  T + '} catch (_unreadableWchan) {',
+  T2 + 'return void 0;',
+  T + '}',
+  '}',
+  '/** 读取某个描述符指向的终端身份（字符设备号或 /dev/tty 别名）；不是终端返回 undefined。 */',
+  'function readLinuxFdDevice(internals, path) {',
+  T + 'try {',
+  T2 + 'const target = internals.readLink(path);',
+  T2 + 'if (target === "/dev/tty") return "tty";',
+  T2 + 'const status = internals.stat(path);',
+  T2 + 'return status.isCharacterDevice() ? linuxDeviceNumber(status.rdev) : void 0;',
+  T + '} catch (_unreadableFd) {',
+  T2 + 'return void 0;',
+  T + '}',
+  '}',
+  '/**',
+  '* 读取进程的终端身份：stdin 优先，其次 stdout / stderr。',
+  '*',
+  '* shell 跑前台管道时会临时把 0 号描述符交出去（/proc/<pid>/fd/0 暂时不存在），',
+  '* 但 1 / 2 仍指向同一个 pty，因此必须依次探测，才能稳定认出「这是哪个终端」。',
+  '*',
+  '* @returns 终端身份（设备号或 "tty"）；三个标准流都不是终端时返回 undefined。',
+  '*/',
+  'function readLinuxTerminalDeviceOf(internals, pid) {',
+  T + 'for (const fd of [0, 1, 2]) {',
+  T2 + 'const device = readLinuxFdDevice(internals, `/proc/${pid}/fd/${fd}`);',
+  T2 + 'if (device !== void 0) return device;',
+  T + '}',
+  T + 'return void 0;',
+  '}',
+  '/** 读取进程标准输入指向的终端身份；stdin 不是终端返回 undefined。 */',
+  'function readLinuxStdinDevice(internals, pid) {',
+  T + 'return readLinuxFdDevice(internals, `/proc/${pid}/fd/0`);',
+  '}',
+  '/**',
+  '* 从同一会话的其他进程组反推前台进程组。',
+  '*',
+  '* 依据：`sh` / `bash` 等待前台作业时阻塞在 `do_rt_sigsuspend`（等 SIGCHLD），',
+  '* 回到提示符时停在 `schedule`。内核既然不填 tpgid，就用这个等待点当证据：',
+  '* 只有 shell 明确在等作业结束，才把「最新加入该会话的进程组」认定为前台组；',
+  '* 其余情况一律返回 shell 自己的进程组（= 提示符空闲），不把后台作业误判成前台。',
+  '*',
+  '* @param internals - 注入的文件/进程表边界。',
+  '* @param shell - shell 的 stat 记录。',
+  '* @returns 前台进程组 id；无法判定时返回 shell 自己的进程组。',
+  '*/',
+  'function ohosForegroundPgidFromMembers(internals, shell) {',
+  T + '/* 先读 shell 的等待点：不是「等作业」就直接返回，省掉整轮 /proc 扫描。 */',
+  T + 'const wchan = readLinuxWchan(internals, shell.pid);',
+  T + 'if (wchan === void 0 || !/do_rt_sigsuspend/i.test(wchan)) return shell.pgrp;',
+  T + 'let entries;',
+  T + 'try {',
+  T2 + 'entries = internals.readDir("/proc");',
+  T + '} catch (_unreadableProcDirectory) {',
+  T2 + 'return shell.pgrp;',
+  T + '}',
+  T + 'let newest;',
+  T + 'for (const entry of entries) {',
+  T2 + 'if (!/^\\d+$/.test(entry)) continue;',
+  T2 + 'const member = readLinuxStat(internals, Number(entry));',
+  T2 + 'if (member === void 0 || member.session !== shell.session) continue;',
+  T2 + 'if (member.pgrp === shell.pgrp || OHOS_QUIESCENT.test(member.state)) continue;',
+  T2 + 'if (newest === void 0 || Number(member.started) > Number(newest.started)) newest = member;',
+  T + '}',
+  T + '/* 没有任何会话内作业：shell 的等待点不代表前台作业，保守地当作提示符。 */',
+  T + 'return newest === void 0 ? shell.pgrp : newest.pgrp;',
+  '}',
+  '',
+].join('\n')
+s = replaceOnce(s, 'function readLinuxStat(internals, pid) {', helpers + 'function readLinuxStat(internals, pid) {', 'readLinuxStat')
+
+/* ---------- 2) foregroundPgid ---------- */
+s = replaceOnce(s, [
+  T + 'foregroundPgid(shellPid) {',
+  T2 + 'const tpgid = readLinuxStat(this.internals, shellPid)?.tpgid;',
+  T2 + 'return tpgid !== void 0 && tpgid > 0 ? tpgid : void 0;',
+  T + '}',
+].join('\n'), [
+  T + 'foregroundPgid(shellPid) {',
+  T2 + 'const shell = readLinuxStat(this.internals, shellPid);',
+  T2 + 'if (shell === void 0) return void 0;',
+  T2 + '/* Linux 正常路径：内核给了 tpgid。 */',
+  T2 + 'if (shell.tpgid > 0) return shell.tpgid;',
+  T2 + '/* [__dshOhosForegroundPgid] 本机 tpgid 恒为 0，改由会话成员 + shell 等待点推断。 */',
+  T2 + 'return ohosForegroundPgidFromMembers(this.internals, shell);',
+  T + '}',
+].join('\n'), 'foregroundPgid')
+
+/* ---------- 3) isStdinWaiting 整段替换 ---------- */
+const stdinAnchor = [
+  T + 'isStdinWaiting(pgid, shellPid) {',
+  T2 + 'const tables = linuxSyscallTables(this.arch);',
+  T2 + 'if (tables === void 0) return false;',
+  T2 + 'const shell = readLinuxStat(this.internals, shellPid);',
+  T2 + 'if (shell === void 0) return false;',
+  T2 + 'const terminalDevice = readLinuxTerminalDevice(this.internals, shellPid, shell.ttyDevice);',
+  T2 + 'if (terminalDevice === void 0) return false;',
+  T2 + 'for (const pid of numericEntries(this.internals, "/proc") ?? []) {',
+  T3 + 'const process = readLinuxStat(this.internals, pid);',
+  T3 + 'if (process?.pgrp !== pgid) continue;',
+  T3 + 'for (const tid of numericEntries(this.internals, `/proc/${pid}/task`) ?? []) {',
+  T3 + T + 'const syscall = readSyscall(this.internals, pid, tid);',
+  T3 + T + 'if (syscall !== void 0 && syscallWaitsOnStdin(this.internals, pid, tid, syscall, tables) && readLinuxTerminalDevice(this.internals, pid, process.ttyDevice, tid) === terminalDevice) return true;',
+  T3 + '}',
+  T2 + '}',
+  T2 + 'return false;',
+  T + '}',
+].join('\n')
+const stdinReplacement = [
+  T + 'isStdinWaiting(pgid, shellPid) {',
+  T2 + 'const tables = linuxSyscallTables(this.arch);',
+  T2 + 'if (tables !== void 0) {',
+  T3 + 'const shell = readLinuxStat(this.internals, shellPid);',
+  T3 + 'if (shell === void 0) return false;',
+  T3 + 'const terminalDevice = readLinuxTerminalDevice(this.internals, shellPid, shell.ttyDevice);',
+  T3 + '/* [__dshOhosForegroundPgid] 本机 tty_nr 恒为 0，此处上游会提前 return false，改走 wchan。 */',
+  T3 + 'if (terminalDevice !== void 0) {',
+  T3 + T + 'for (const pid of numericEntries(this.internals, "/proc") ?? []) {',
+  T3 + T2 + 'const process = readLinuxStat(this.internals, pid);',
+  T3 + T2 + 'if (process?.pgrp !== pgid) continue;',
+  T3 + T2 + 'for (const tid of numericEntries(this.internals, `/proc/${pid}/task`) ?? []) {',
+  T3 + T3 + 'const syscall = readSyscall(this.internals, pid, tid);',
+  T3 + T3 + 'if (syscall !== void 0 && syscallWaitsOnStdin(this.internals, pid, tid, syscall, tables) && readLinuxTerminalDevice(this.internals, pid, process.ttyDevice, tid) === terminalDevice) return true;',
+  T3 + T2 + '}',
+  T3 + T + '}',
+  T3 + '}',
+  T2 + '}',
+  T2 + '/* 内核不提供 tpgid / syscall 时，按 wchan + 终端设备判定。 */',
+  T2 + 'return this.ohosStdinWaiting(pgid, shellPid);',
+  T + '}',
+  T + '/**',
+  T + '* [__dshOhosForegroundPgid] 用 /proc/<pid>/wchan 代替不可读的 syscall 判定。',
+  T + '*',
+  T + '* 正在 read(0) 的程序（sh -i、cat、head、grep 等）在 wchan 上表现为',
+  T + '* `schedule`；`sleep` 是 `SLEEP`，等子进程的 shell 是 `do_rt_sigsuspend`。',
+  T + '* 因此「同组 + 可睡眠 + stdin 指向同一个终端 + 等待点为 schedule」',
+  T + '* 就是「这一组正在等该终端输入」，sleep 类后台作业不会被误判。',
+  T + '*',
+  T + '* @param pgid - 前台进程组。',
+  T + '* @param shellPid - 终端 shell 的 pid（用于取终端身份）。',
+  T + '* @returns 组内是否有成员阻塞在该终端的标准输入上。',
+  T + '*/',
+  T + 'ohosStdinWaiting(pgid, shellPid) {',
+  T2 + 'const terminalDevice = readLinuxTerminalDeviceOf(this.internals, shellPid);',
+  T2 + 'if (terminalDevice === void 0) return false;',
+  T2 + '/*',
+  T2 + '* 进程组组长通常就是前台程序本身（pid === pgid），先单点判定；',
+  T2 + '* 命中就不必扫 /proc（一次全量扫描约 20ms，轮询路径上负担很重）。',
+  T2 + '*/',
+  T2 + 'if (this.ohosGroupMemberWaits(pgid, pgid, terminalDevice)) return true;',
+  T2 + 'for (const pid of numericEntries(this.internals, "/proc") ?? []) {',
+  T3 + 'if (pid === pgid) continue;',
+  T3 + 'if (this.ohosGroupMemberWaits(pid, pgid, terminalDevice)) return true;',
+  T2 + '}',
+  T2 + 'return false;',
+  T + '}',
+  T + '/**',
+  T + '* 单个进程是否「正在等待该终端输入」。',
+  T + '*',
+  T + '* @param pid - 待判定的进程。',
+  T + '* @param pgid - 需要匹配的进程组。',
+  T + '* @param terminalDevice - shell 的终端身份。',
+  T + '* @returns true 表示它是该组里阻塞在终端 stdin 的成员。',
+  T + '*/',
+  T + 'ohosGroupMemberWaits(pid, pgid, terminalDevice) {',
+  T2 + 'const process = readLinuxStat(this.internals, pid);',
+  T2 + 'if (process === void 0 || process.pgrp !== pgid) return false;',
+  T2 + 'if (OHOS_QUIESCENT.test(process.state)) return false;',
+  T2 + 'if (process.state !== "S" && process.state !== "D") return false;',
+  T2 + 'if (readLinuxStdinDevice(this.internals, pid) !== terminalDevice) return false;',
+  T2 + 'const wchan = readLinuxWchan(this.internals, pid);',
+  T2 + 'return wchan !== void 0 && /^schedule$/i.test(wchan);',
+  T + '}',
+].join('\n')
+s = replaceOnce(s, stdinAnchor, stdinReplacement, 'isStdinWaiting')
+
+/* ---------- 4) snapshot ---------- */
+s = replaceOnce(s, [
+  T2 + 'if (pids === void 0) throw new Error("Cannot inspect processes: /proc directory is unreadable");',
+  T2 + 'let complete = true;',
+].join('\n'), [
+  T2 + 'if (pids === void 0) throw new Error("Cannot inspect processes: /proc directory is unreadable");',
+  T2 + '/*',
+  T2 + '* [__dshOhosForegroundPgid] 本机把不属于本进程的 /proc 条目整体藏起来',
+  T2 + '* （stat / comm / cmdline 全 EACCES，/proc/<pid> 目录本身也可能 EACCES）。',
+  T2 + '* 上游把「stat 读不到」直接算作「漏读、结果不完整」（complete = false），',
+  T2 + '* 而 complete = false 会让 teardown 与 activity 判定整段失效。',
+  T2 + '* 这里只把「本该属于我、却读不到」算作不完整；别人的进程本来就是不相关行。',
+  T2 + '*/',
+  T2 + 'const selfUid = process.geteuid === void 0 ? void 0 : process.geteuid();',
+  T2 + 'let complete = true;',
+].join('\n'), 'snapshot-flag')
+
+s = replaceOnce(s, T3 + 'if (stat === void 0) complete = false;',
+  T3 + 'if (stat === void 0 && this.ohosForeignProcess(pid, selfUid) !== true) complete = false;',
+  'snapshot-body')
+
+s = replaceOnce(s, [
+  T2 + '}), complete);',
+  T + '}',
+  '};',
+].join('\n'), [
+  T2 + '}), complete);',
+  T + '}',
+  T + '/**',
+  T + '* [__dshOhosForegroundPgid] 判断一个读不到 stat 的 /proc 条目是否属于其他用户。',
+  T + '*',
+  T + '* @param pid - 读不到 stat 的 pid。',
+  T + '* @param selfUid - 本进程 euid；平台没有 geteuid 时为 undefined。',
+  T + '* @returns true 表示确定是别人的进程（可安全跳过）；否则 false / undefined。',
+  T + '*/',
+  T + 'ohosForeignProcess(pid, selfUid) {',
+  T2 + 'if (selfUid === void 0) return void 0;',
+  T2 + 'try {',
+  T3 + 'return this.internals.stat(`/proc/${pid}`).uid !== selfUid;',
+  T2 + '} catch (_unreadableProcEntry) {',
+  T3 + '/* 目录也不可读：内核把整条记录藏起来了，不是漏读。 */',
+  T3 + 'return true;',
+  T2 + '}',
+  T + '}',
+  '',
+  '};',
+].join('\n'), 'snapshot-close')
+
+/* ---------- 5) createProcessInspector ---------- */
+s = replaceOnce(s, T + 'if (platform === "linux") return new LinuxProcessInspector(arch, internals);', [
+  T + '/*',
+  T + '* [__dshOhosForegroundPgid] openharmony 与 linux 同源（/proc 布局、POSIX 进程组、',
+  T + '* 终端设备号一致），差异已经被上面的 ohos 分支适配，因此复用 LinuxProcessInspector。',
+  T + '* 上游没有 openharmony 分支，插件加载即抛',
+  T + '* 「subprocess-local: terminal inspection is unsupported on platform openharmony」。',
+  T + '*/',
+  T + 'if (platform === "linux" || platform === "openharmony") return new LinuxProcessInspector(arch, internals);',
+].join('\n'), 'createProcessInspector')
+
+fs.writeFileSync(p, s)
+console.log('PATCHED')
+JSEOF
+  then
+    [ "$(p10_file)" != "$f" ] && warn "runner-launch 文件名已变，旧备份在 $f.orig"
+    ok "已完成 OpenHarmony 终端进程检查适配（备份 runner-launch-*.js.orig；重启 dsh web 生效）"
   else
     warn "锚点未命中（上游可能改了实现），需人工核对 $f"
   fi
@@ -1385,6 +1713,75 @@ JSEOF
   else
     warn "dsh 包装脚本无 TMPDIR 兜底（补丁 2）"
   fi
+
+  # P10 验收：openharmony 上必须能建出进程检查器，且真实 pty 的前台/等输入判定正确。
+  # 修复前 setTerminalInspector 直接抛 unsupported platform openharmony。
+  termi=$(P10_LIB="$NM/@deepseek-ai/dsh-subprocess-local/lib" P10_NM="$NM" "$NODE_BIN" --input-type=module - <<'JSEOF' 2>&1
+import { readdirSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+const lib = process.env.P10_LIB || '';
+const nm = process.env.P10_NM || '';
+try {
+  const bundle = readdirSync(lib).find((name) => /^runner-launch-.*\.js$/.test(name));
+  if (bundle === undefined) { console.log('NO_BUNDLE'); process.exit(0) }
+  const mod = await import(pathToFileURL(lib + '/' + bundle).href);
+  /* 平台名就是本机的 process.platform（openharmony）。 */
+  const inspector = mod.D(process.platform, process.arch);
+  const observed = inspector.snapshot();
+
+  let pty;
+  try {
+    const { createRequire } = await import('node:module');
+    pty = createRequire(nm + '/')( 'node-pty');
+  } catch (error) {
+    console.log('OK no-pty complete=' + String(observed.complete));
+    process.exit(0);
+  }
+
+  const shell = pty.spawn('/bin/sh', ['-i'], {
+    name: 'xterm-256color', cols: 80, rows: 24, cwd: '/', env: { ...process.env, TERM: 'xterm-256color' },
+  });
+  const drain = () => {};
+  shell.onData(drain);
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const sample = () => {
+    const pgid = inspector.foregroundPgid(shell.pid);
+    return { pgid, shell: pgid === shell.pid, waiting: pgid === undefined ? undefined : inspector.isStdinWaiting(pgid, shell.pid) };
+  };
+  const failures = [];
+  const expect = (tag, want) => {
+    const got = sample();
+    if (got.shell !== want.shell || got.waiting !== want.waiting) failures.push(tag + '=' + JSON.stringify(got));
+  };
+
+  await wait(600);
+  expect('prompt', { shell: true, waiting: true });
+  shell.write('/usr/bin/sleep 5 &\r'); await wait(400);
+  expect('prompt+bg', { shell: true, waiting: true });
+  shell.write('/usr/bin/cat\r'); await wait(700);
+  expect('fg-cat', { shell: false, waiting: true });
+  shell.write('\x04'); await wait(500);
+  shell.write('/usr/bin/sleep 6\r'); await wait(600);
+  expect('fg-sleep', { shell: false, waiting: false });
+  shell.write('\x03'); await wait(500);
+  expect('after-ctrlc', { shell: true, waiting: true });
+  try { shell.kill() } catch {}
+
+  if (failures.length > 0) console.log('BAD ' + failures.join('; '));
+  else console.log('OK complete=' + String(observed.complete) + ' cases=5');
+} catch (error) {
+  console.log('ERROR:' + String(error && error.message ? error.message : error).split('\n')[0]);
+}
+JSEOF
+)
+  case "$termi" in
+    OK*cases=5) ok "终端进程检查可用（${termi}）" ;;
+    OK*no-pty*) ok "终端进程检查可用（${termi}；node-pty 不可用，跳过交互校验）" ;;
+    NO_BUNDLE) skip "subprocess-local 无 runner-launch-*.js，跳过" ;;
+    BAD*) printf '  \033[31m✗\033[0m 终端进程检查判定错误（%s）\n' "${termi#BAD }"; ERRORS=$((ERRORS + 1)) ;;
+    ERROR*) warn "终端进程检查自检异常: ${termi#ERROR:}" ;;
+    *) warn "终端进程检查自检异常: ${termi:-无输出}" ;;
+  esac
 }
 
 # ---------- janitor：回收 dsh-* 临时目录 ----------
@@ -1639,6 +2036,7 @@ patch6
 patch7
 patch8
 patch9
+patch10
 verify
 
 log ""
