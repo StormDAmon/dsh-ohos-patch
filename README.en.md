@@ -40,6 +40,9 @@ Pass flags via `sh -s --`, e.g. `... | sh -s -- --check`.
 | `--check` | Report status only, no writes |
 | `--verify` | Verification only |
 | `--unpatch` | Roll back from `.orig` backups |
+| `--janitor` | List reclaimable `dsh-*` temp dirs (read-only) |
+| `--janitor --yes` | Delete the listed dirs (24h threshold) |
+| `--janitor --yes --empty-only` | Delete empty dirs only; non-empty ones are reported as `HOLD` |
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -48,8 +51,15 @@ Pass flags via `sh -s --`, e.g. `... | sh -s -- --check`.
 | `DSH_PATCH_CACHE` | `~/.cache/dsh-ohos-patch` | download cache |
 | `PTY_PORT_VERSION` | `1.1.0-beta.4` | `@ohos-ports/node-pty` version |
 | `SHARP_PORT_VERSION` | auto-matched | `@ohos-ports/sharp` version |
+| `DSH_JANITOR_AGE_HOURS` | `24` | janitor mtime threshold, in hours |
+| `DSH_JANITOR_ROOTS` | `$HOME:/tmp` | roots the janitor scans (colon separated) |
 
-Eight patches: require-builtin JS fallback, `dsh` entry with `--expose-internals`, node-pty prebuild, sharp port package, credential-mode exemption, pure-JS flock fallback, session-log link publish fallback, resource-protocol key as plain string parsing.
+Nine patches: require-builtin JS fallback, `dsh` entry with `--expose-internals`, node-pty prebuild, sharp port package, credential-mode exemption, pure-JS flock fallback, session-log link publish fallback, resource-protocol key as plain string parsing, spill trust-predicate normalization.
+
+Two more things belong to the temp-directory story and pair with patch 9:
+
+- **TMPDIR fallback (written into the `dsh` wrapper by patch 2)**: hishell and similar terminals inject `TMPDIR=$HOME` into child processes, so every `mkdtemp(join(tmpdir(), ...))` in dsh lands in the home directory. The wrapper re-points it in the order `DSH_TMPDIR` > inherited `TMPDIR` (not the home dir and writable) > `/tmp` > `~/.cache/dsh-tmp`, so it applies no matter how dsh is started.
+- **janitor (`--janitor`)**: `dsh-subprocess-*` and `dsh-workspace-changes-*` have no startup sweep upstream (the former rmdirs only on exit when empty, the latter only via `dispose()`), so a killed process leaks them forever. The janitor matches exact names (`dsh-(spill|subprocess|workspace-changes|flock)-` plus six alphanumerics) and the fixed name `dsh-screen-hls`, skips anything still held by a live process (`/proc/<pid>/fd`, `cwd`, `maps`, `environ`), and deletes only entries older than the threshold.
 
 ## dsh-ohos-start.sh (easy start)
 
@@ -66,13 +76,14 @@ Eight patches: require-builtin JS fallback, `dsh` entry with `--expose-internals
 | `DSH_PREFIX` | `~/.local` | npm global prefix (pnpm lives here) |
 | `DSH_NODE` | auto-detected | node binary |
 | `PNPM_VERSION` | `10` | pnpm version for plugin management |
+| `DSH_TMPDIR` | `/tmp` | temp dir; `=inherit` leaves the terminal-injected `TMPDIR` alone |
 
 What it does:
 
 1. Resolves node (`DSH_NODE` → `PATH` → `~/.harmonybrew/bin` → `/usr/bin` → `/usr/local/bin`).
 2. Installs pnpm into `DSH_PREFIX` and replaces its entry with a self-contained wrapper (no dependency on `PATH` or `#!/usr/bin/env node`).
 3. Appends `$DSH_PREFIX/bin` to `.zshrc` / `.bashrc` / `.profile` and prepends `PATH` inside the `dsh` wrapper, so a dsh launched from a GUI or a minimal `PATH` can still resolve pnpm.
-4. Boots dsh with the pinned node and `--expose-internals`, exporting `DSH_NODE` / `PATH` to the whole process tree.
+4. Boots dsh with the pinned node and `--expose-internals`, exporting `DSH_NODE` / `PATH` / `TMPDIR` to the whole process tree.
 
 ## Notes
 
@@ -82,6 +93,7 @@ What it does:
 - OpenHarmony arm64 only.
 - A plugin panel error like “cannot fetch plugin info … `spawn pnpm ENOENT`” means plugin management cannot find pnpm — run `dsh-ohos-start.sh --setup` once.
 - The right sidebar preview showing “The file resource service is unavailable.” happens because ArkWeb parses non-special schemes like `dsh-resource://file/…` as opaque paths, so `new URL().hostname` is empty and the client sees no provider for the `file` protocol. Patch 8 reads the protocol key from the address text instead; refresh the page after applying it.
+- A home directory filling up with `dsh-spill-*` / `dsh-workspace-changes-*` / `dsh-subprocess-*`: this filesystem normalizes newly created directories to `2771` (`chmod 700` does not stick) and attributes them to a uid other than `process.geteuid()`, while `/tmp` has no sticky bit — so the spill sweep judges every historical root unsafe and skips it (the log fills with `spill-local: skipped unsafe root ...`), and the other two kinds have no sweep at all. Patch 9 replaces the hard-coded uid/mode comparison with a one-shot capability probe, the TMPDIR fallback moves new directories out of the home directory, and `--janitor` reclaims the old ones. The security boundary stays: a world-writable, non-sticky ancestor is still refused.
 - Earlier versions configured shell PATH and installed pnpm from the patch script; that now lives in `dsh-ohos-start.sh` so the patch script only patches.
 
 [中文版 →](./README.md)

@@ -9,7 +9,8 @@
 #   3) 把 $DSH_PREFIX/bin 写进 shell 启动文件，并给 dsh 包装脚本前置 PATH，
 #      这样从图形界面 / 精简 PATH 启动的 dsh 也能解析到 pnpm（否则插件面板报
 #      spawn pnpm ENOENT「无法获取插件信息」）；
-#   4) 以钉住的 node + --expose-internals 拉起 dsh（默认 web）。
+#   4) 以钉住的 node + --expose-internals 拉起 dsh（默认 web），
+#      并把被终端注入的 TMPDIR=$HOME 改指 /tmp（否则 dsh 的临时目录全落家目录）；
 #
 # 前提：dsh 已安装（npm i -g @deepseek-ai/dsh）且已跑过 dsh-ohos-patch.sh。
 #
@@ -27,6 +28,7 @@
 #   DSH_PREFIX    npm 全局前缀，默认 $HOME/.local
 #   DSH_NODE      node 可执行文件，默认自动探测
 #   PNPM_VERSION  插件管理依赖的 pnpm 版本，默认 10
+#   DSH_TMPDIR    临时目录，默认 /tmp（=inherit 表示不干预终端注入的 TMPDIR）
 
 set -e
 
@@ -429,6 +431,20 @@ check() {
     warn "shell  PATH 未写入 .zshrc/.bashrc（新开终端找不到 dsh/pnpm）"
   fi
 
+  # 终端注入的 TMPDIR=$HOME 会让 dsh 的临时目录全落家目录（见启动段落与补丁 9）。
+  case ${TMPDIR:-} in
+    ""|"/") ok "TMPDIR 未设置/为根目录，启动时会改用 /tmp" ;;
+    "$HOME_DIR"|"$HOME_DIR/")
+      warn "TMPDIR=$TMPDIR（终端注入的家目录）：启动时改指 /tmp，dsh-* 临时目录不再落家目录" ;;
+    *)
+      ok "TMPDIR $TMPDIR" ;;
+  esac
+  if [ -f "$BIN" ] && grep -q 'dsh-ohos-tmpdir' "$BIN" 2>/dev/null; then
+    ok "TMPDIR dsh 包装脚本已带兜底（任何入口启动都生效）"
+  else
+    warn "TMPDIR dsh 包装脚本无兜底（重跑 dsh-ohos-patch.sh）"
+  fi
+
   if entry_patched; then
     v=$(timeout 20 "$BIN" --version 2>&1 </dev/null | tail -1 || true)
     case "$v" in
@@ -482,6 +498,40 @@ fi
 # 默认启动 web；显式参数原样透传（profile 写在最前）。
 if [ "$#" -eq 0 ]; then
   set -- web
+fi
+
+# 临时目录兜底：hishell 等终端会把 TMPDIR=$HOME 注入子进程，dsh 里所有
+# mkdtemp(join(tmpdir(), ...)) 于是全落在 $HOME（本机还会把新建目录归一化成
+# 2771 组可写）。dsh-spill / dsh-subprocess / dsh-workspace-changes 三类目录
+# 都只取自 os.tmpdir()，没有各自配置项，所以这里是唯一能控制它们位置的开关。
+# 优先级：DSH_TMPDIR（显式）> 继承来的 TMPDIR（非 $HOME 且可写）
+#         > /tmp > $HOME/.cache/dsh-tmp
+# 与 dsh 包装脚本里的同名逻辑保持一致；DSH_TMPDIR=inherit 表示不干预。
+if [ "${DSH_TMPDIR:-}" = inherit ]; then
+  skip "TMPDIR 保持继承值（DSH_TMPDIR=inherit）"
+else
+  case ${DSH_TMPDIR:-} in
+    "") ;;
+    *) [ -d "$DSH_TMPDIR" ] && [ -w "$DSH_TMPDIR" ] && TMPDIR=$DSH_TMPDIR ;;
+  esac
+  case ${TMPDIR:-} in
+    ""|"$HOME_DIR"|"$HOME_DIR/"|/) TMPDIR= ;;
+    *) { [ -d "$TMPDIR" ] && [ -w "$TMPDIR" ]; } || TMPDIR= ;;
+  esac
+  if [ -z "${TMPDIR:-}" ]; then
+    if [ -d /tmp ] && [ -w /tmp ]; then
+      TMPDIR=/tmp
+    else
+      TMPDIR="$HOME_DIR/.cache/dsh-tmp"
+      mkdir -p "$TMPDIR" 2>/dev/null || TMPDIR=
+    fi
+  fi
+  if [ -n "${TMPDIR:-}" ]; then
+    export TMPDIR
+    ok "临时目录 TMPDIR=$TMPDIR（不再落在家目录）"
+  else
+    warn "找不到可写的临时目录，TMPDIR 保持原值"
+  fi
 fi
 
 # 钉住 node 并前置 $PREFIX/bin：整个进程树（含插件管理 spawn 的 pnpm）都解析得到。
